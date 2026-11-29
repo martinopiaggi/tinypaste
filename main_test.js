@@ -399,6 +399,72 @@ Deno.test("a chunked paste missing a chunk fails instead of serving part of it",
   });
 });
 
+// A store whose commits fail, when isLocked(n) is true for the nth commit, the
+// way they do while another process holds the database's write lock.
+function lockedKv(kv, isLocked) {
+  let commits = 0;
+
+  return {
+    get: (key) => kv.get(key),
+    atomic() {
+      const operation = kv.atomic();
+      const wrapped = {
+        check(...args) {
+          operation.check(...args);
+          return wrapped;
+        },
+        set(...args) {
+          operation.set(...args);
+          return wrapped;
+        },
+        commit() {
+          commits += 1;
+          return isLocked(commits)
+            ? Promise.reject(new TypeError("database is locked"))
+            : operation.commit();
+        },
+      };
+
+      return wrapped;
+    },
+  };
+}
+
+Deno.test("a post waits while another process has the database locked", async () => {
+  await withKv(async (kv) => {
+    // The first commits of the rate count and of the paste meet the lock.
+    const handler = createHandler({
+      kv: lockedKv(kv, (commit) => commit === 1 || commit === 3),
+      config: storageConfig(),
+    });
+
+    const id = await publish(handler, "# Locked for a moment");
+    const raw = await fetchPath(handler, `/${id}.md`);
+
+    assertEquals(raw.status, 200);
+    assertEquals(raw.text, "# Locked for a moment");
+  });
+});
+
+Deno.test("a post fails when the database stays locked", async () => {
+  await withKv(async (kv) => {
+    const handler = createHandler({
+      kv: lockedKv(kv, () => true),
+      config: storageConfig(),
+    });
+    const logError = console.error;
+    console.error = () => {};
+
+    try {
+      const response = await postPaste(handler, "# Never saved");
+      assertEquals(response.status, 500);
+      await response.body?.cancel();
+    } finally {
+      console.error = logError;
+    }
+  });
+});
+
 const RATE_TEST_CONFIG = {
   baseUrl: "https://tnypst.example",
   idLength: 7,

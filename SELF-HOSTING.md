@@ -68,3 +68,25 @@ The other settings (ID length, size limit, rate limit) are listed in
 
 - Back up: copy the database directory while the service is stopped.
 - Update: run `git -C ~/tinypaste pull`, then `systemctl --user restart tinypaste`.
+
+## Delete pastes
+
+`delete.js` selects pastes by id or URL, by the sites they link to, or by a regular expression over their
+Markdown. It lists what it selected and deletes nothing unless you add `--yes`. It can run while the
+service is running: it deletes 100 pastes at a time, and a post that arrives meanwhile waits for it.
+Back up first before deleting many pastes.
+
+```sh
+cd ~/tinypaste
+# One paste, for example from an abuse report:
+deno task delete --db ~/.local/share/tinypaste/kv.sqlite3 --id https://paste.example.com/AbC1234 --yes
+# List every paste that links to these sites (or their subdomains) since 16 November:
+deno task delete --db ~/.local/share/tinypaste/kv.sqlite3 --host spam.example --host spam2.example --since 2026-11-16
+# Then delete them:
+deno task delete --db ~/.local/share/tinypaste/kv.sqlite3 --host spam.example --host spam2.example --since 2026-11-16 --yes
+```
+
+`--hosts-file` reads the sites from a file, one per line. `--match` takes a regular expression, ignores case,
+and lets `^` and `$` match at line breaks. `deno task delete --help` lists every option. The database file
+does not shrink when pastes are deleted, because the space is reused for new pastes. To shrink it, stop the
+service and run `sqlite3 kv.sqlite3 VACUUM`.

@@ -226,6 +226,32 @@ export function renderMarkdown(markdown) {
   return md.render(markdown);
 }
 
+// Every URL a paste renders as a link or an image, including bare URLs and
+// domain names that linkify turns into links.
+export function pasteUrls(markdown) {
+  const urls = [];
+  const collect = (tokens) => {
+    for (const token of tokens) {
+      const url = token.type === "link_open"
+        ? token.attrGet("href")
+        : token.type === "image"
+        ? token.attrGet("src")
+        : null;
+
+      if (url) {
+        urls.push(url);
+      }
+
+      if (token.children) {
+        collect(token.children);
+      }
+    }
+  };
+
+  collect(md.parse(markdown, {}));
+  return urls;
+}
+
 function byteLength(value) {
   return encoder.encode(value).byteLength;
 }
@@ -498,17 +524,37 @@ export async function getPaste(kv, id) {
   return null;
 }
 
+// Another process writing to the same database file, such as delete.js, holds
+// its write lock for a moment, and SQLite fails a commit that meets the lock
+// instead of waiting. Builds and commits the operation again until it gets
+// through: ten attempts span about a second.
+export async function commitWhenUnlocked(buildOperation, attempts = 10) {
+  for (let attempt = 1;; attempt += 1) {
+    try {
+      return await buildOperation().commit();
+    } catch (error) {
+      if (!/database is locked/i.test(error?.message) || attempt >= attempts) {
+        throw error;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, attempt * 20));
+    }
+  }
+}
+
 // Writes a new paste in one atomic commit. Returns false if the id is taken.
 export async function savePaste(kv, id, paste) {
   const key = ["paste", id];
-  const operation = kv.atomic().check({ key, versionstamp: null });
+  const result = await commitWhenUnlocked(() => {
+    const operation = kv.atomic().check({ key, versionstamp: null });
 
-  if (paste.markdown.length <= PASTE_CHUNK_BYTES / 2) {
-    operation.set(key, {
-      createdAt: paste.createdAt,
-      markdown: paste.markdown,
-    });
-  } else {
+    if (paste.markdown.length <= PASTE_CHUNK_BYTES / 2) {
+      return operation.set(key, {
+        createdAt: paste.createdAt,
+        markdown: paste.markdown,
+      });
+    }
+
     const bytes = encoder.encode(paste.markdown);
     const chunks = Math.ceil(bytes.byteLength / PASTE_CHUNK_BYTES);
 
@@ -525,10 +571,29 @@ export async function savePaste(kv, id, paste) {
         bytes.slice(start, start + PASTE_CHUNK_BYTES),
       );
     }
+
+    return operation;
+  });
+
+  return result.ok;
+}
+
+// The keys a paste is stored under: ["paste", id], then its chunks, if any.
+// Empty if there is no such paste.
+export async function pasteKeys(kv, id) {
+  const entry = await kv.get(["paste", id]);
+
+  if (entry.versionstamp === null) {
+    return [];
   }
 
-  const result = await operation.commit();
-  return result.ok;
+  const keys = [entry.key];
+
+  for await (const chunk of kv.list({ prefix: ["paste_chunk", id] })) {
+    keys.push(chunk.key);
+  }
+
+  return keys;
 }
 
 async function hitRate(kv, ip, limit, windowSeconds) {
@@ -540,10 +605,11 @@ async function hitRate(kv, ip, limit, windowSeconds) {
   for (let attempt = 0; attempt < 8; attempt += 1) {
     const entry = await kv.get(key);
     const count = (typeof entry.value === "number" ? entry.value : 0) + 1;
-    const result = await kv.atomic()
-      .check(entry)
-      .set(key, count, { expireIn: (resetSeconds + 5) * 1000 })
-      .commit();
+    const result = await commitWhenUnlocked(() =>
+      kv.atomic()
+        .check(entry)
+        .set(key, count, { expireIn: (resetSeconds + 5) * 1000 })
+    );
 
     if (result.ok) {
       return {
