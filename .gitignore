@@ -427,3 +427,9 @@ FodyWeavers.xsd
 *.msix
 *.msm
 *.msp
+
+# Worker build and tooling
+node_modules/
+dist/
+.wrangler/
+.dev.vars*

@@ -62,4 +62,5 @@ curl.exe -sS -X POST "https://tnypst.xyz/api/pastes" `
 - Return the URL directly when the user wants a link.
 - Fetch `<url>.md` only when the user asks to verify raw content.
 - For `429`, report the `Retry-After` seconds and do not retry in a tight loop.
+- For `403`, the network is blocked (for example a VPN or Cloudflare WARP); tell the user instead of retrying.
 - Do not paste secrets, private data, credentials, or content the user did not ask to publish.

@@ -5,7 +5,7 @@ Tiny public Markdown pastebin.
 - Rendered Markdown, Mermaid as zoomable SVG via [Pele](https://pele.run), LaTeX math
 - No account. No token.
 - Works from any shell, script, or agent.
-- Self-hostable: one file, pastes in a local SQLite database.
+- Runs on Cloudflare's free plan: a Worker, with pastes in a D1 database.
 - RaggioProietto palette: coral accents, hairline borders, Inter and JetBrains Mono, light and dark from your system setting
 
 Most paste tools are cluttered editing environments that require an account or token and don't render Markdown, Mermaid, and LaTeX all in one. This one is for quickly sharing: paste Markdown, get a short public URL, move on.
@@ -14,7 +14,7 @@ Example: https://tnypst.xyz/6XvGcED
 
 ## API
 
-POST Markdown. The default response is the short URL. A paste can be up to 128 KiB of UTF-8; a larger one gets HTTP 413.
+POST Markdown. The default response is the short URL. A paste can be up to 128 KiB of UTF-8; a larger one gets HTTP 413. Posts from Cloudflare's own network, such as Cloudflare WARP, get HTTP 403 because of spam.
 
 ```sh
 curl -X POST https://tnypst.xyz/api/pastes \
@@ -35,9 +35,9 @@ curl -X POST https://tnypst.xyz/api/pastes \
   --data-binary @README.md
 ```
 
-## Self-host
+## Deploy your own
 
-Run it on your own server, with a reverse proxy or a Cloudflare Tunnel in front for HTTPS. Pastes live in one local SQLite file. Setup, settings, backups and updates are in [SELF-HOSTING.md](https://github.com/martinopiaggi/tinypaste/blob/main/SELF-HOSTING.md).
+Deploy it to your own Cloudflare account; it fits the free plan. Pages render in the browser, so the Worker only stores and serves Markdown. Setup, settings and limits are in [DEPLOY.md](https://github.com/martinopiaggi/tinypaste/blob/main/DEPLOY.md).
 
 ## Raycast 
 

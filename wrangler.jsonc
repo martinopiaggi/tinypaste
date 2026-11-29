@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tinypaste",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-20",
+  // Bundles the browser renderer and copies the stylesheet into dist/.
+  "build": { "command": "node build.mjs", "watch_dir": ["client", "src"] },
+  // Served straight from Cloudflare's edge, without running the Worker.
+  "assets": { "directory": "./dist" },
+  // The about page shows README.md, bundled as text.
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "tinypaste",
+      "database_id": "a7bbf388-3f5c-4db0-9f69-84ae5b5fe7bb",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "BASE_URL": "https://tnypst.xyz",
+    "ID_LENGTH": "7",
+    "MAX_MARKDOWN_BYTES": "131072",
+    "RATE_LIMIT_POSTS": "20",
+    "RATE_LIMIT_WINDOW_SECONDS": "3600",
+    // Cloudflare's own network, including WARP: the source of the spam.
+    "BLOCKED_ASNS": "13335"
+  },
+  // Takes over tnypst.xyz, whose DNS record is proxied by Cloudflare.
+  "routes": [{ "pattern": "tnypst.xyz/*", "zone_name": "tnypst.xyz" }],
+  "observability": { "enabled": true }
+}
