@@ -32,7 +32,7 @@ function stringVar(env, name) {
   return String(env[name] ?? "").trim();
 }
 
-// The settings, from the vars in wrangler.jsonc.
+// The settings, from the vars in wrangler.jsonc and the BLOCKED_ASNS secret.
 export function configFromEnv(env = {}) {
   return {
     baseUrl: stringVar(env, "BASE_URL"),
@@ -325,14 +325,14 @@ function clientIp(request) {
   return request.headers.get("cf-connecting-ip") || "unknown";
 }
 
-// BLOCKED_ASNS refuses posts from whole networks. Spam has come from
-// Cloudflare WARP addresses (AS13335), each post from a new one, which a
-// per-IP limit cannot stop. Reading stays open to everyone.
+// BLOCKED_ASNS refuses posts from whole networks, for spam that takes a new
+// IP address for every post, which a per-IP limit cannot stop. Reading stays
+// open to everyone.
 function assertPostingAllowed(request, config) {
   if (config.blockedAsns.has(request.cf?.asn)) {
     throw makeHttpError(
       403,
-      "Publishing from this network is blocked because of spam. If you use a VPN or a privacy relay such as Cloudflare WARP, turn it off to publish.",
+      "Publishing from this network is blocked because of spam. If you use a VPN or a privacy relay, turn it off to publish.",
     );
   }
 }

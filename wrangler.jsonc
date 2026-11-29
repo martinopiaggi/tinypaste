@@ -22,10 +22,10 @@
     "ID_LENGTH": "7",
     "MAX_MARKDOWN_BYTES": "131072",
     "RATE_LIMIT_POSTS": "20",
-    "RATE_LIMIT_WINDOW_SECONDS": "3600",
-    // Cloudflare's own network, including WARP: the source of the spam.
-    "BLOCKED_ASNS": "13335"
+    "RATE_LIMIT_WINDOW_SECONDS": "3600"
   },
+  // BLOCKED_ASNS is a secret, so the networks it blocks stay out of this
+  // public repo: npx wrangler secret put BLOCKED_ASNS
   // Takes over tnypst.xyz, whose DNS record is proxied by Cloudflare.
   "routes": [{ "pattern": "tnypst.xyz/*", "zone_name": "tnypst.xyz" }],
   "observability": { "enabled": true }

@@ -317,11 +317,11 @@ describe("rate limit", () => {
 
 describe("blocked networks", () => {
   it("cannot publish, through the API or the form", async () => {
-    const handler = handlerWith({ blockedAsns: new Set([13335]) });
+    const handler = handlerWith({ blockedAsns: new Set([64496]) });
 
     const api = await postPaste(handler, "# Spam", {
       ip: "192.0.2.77",
-      cf: { asn: 13335 },
+      cf: { asn: 64496 },
     });
     expect(api.status).toBe(403);
     expect((await api.json()).error).toMatch(/blocked because of spam/);
@@ -331,7 +331,7 @@ describe("blocked networks", () => {
         method: "POST",
         headers: { "cf-connecting-ip": "192.0.2.78" },
         body: new URLSearchParams({ markdown: "# Spam" }),
-        cf: { asn: 13335 },
+        cf: { asn: 64496 },
       }),
     );
     expect(form.status).toBe(403);
@@ -345,13 +345,13 @@ describe("blocked networks", () => {
   });
 
   it("can still read, and other networks can publish", async () => {
-    const handler = handlerWith({ blockedAsns: new Set([13335]) });
+    const handler = handlerWith({ blockedAsns: new Set([64496]) });
 
-    const other = await postPaste(handler, "# Fine", { cf: { asn: 64500 } });
+    const other = await postPaste(handler, "# Fine", { cf: { asn: 64510 } });
     expect(other.status).toBe(201);
     const { id } = await other.json();
 
-    const read = await fetchPath(handler, `/${id}`, { cf: { asn: 13335 } });
+    const read = await fetchPath(handler, `/${id}`, { cf: { asn: 64496 } });
     expect(read.status).toBe(200);
   });
 });
@@ -368,12 +368,12 @@ describe("configuration", () => {
 
     const set = configFromEnv({
       BASE_URL: " https://paste.example ",
-      BLOCKED_ASNS: "13335, 64500 junk",
+      BLOCKED_ASNS: "64496, 64511 junk",
       ID_LENGTH: "9",
       RATE_LIMIT_POSTS: "-3",
     });
     expect(set.baseUrl).toBe("https://paste.example");
-    expect([...set.blockedAsns]).toEqual([13335, 64500]);
+    expect([...set.blockedAsns]).toEqual([64496, 64511]);
     expect(set.idLength).toBe(9);
     expect(set.rateLimitPosts).toBe(20);
   });

@@ -40,16 +40,17 @@ tinypaste is a Cloudflare Worker that keeps pastes in a D1 database. Pages rende
 
 ## Settings
 
-The `vars` in `wrangler.jsonc`:
+The `vars` in `wrangler.jsonc`, and one secret:
 
 - `BASE_URL` is the address used in the links the API returns and in each page's canonical link. Without
   it, the address the request came to is used.
 - `ID_LENGTH` is the length of new paste ids (default 7).
 - `MAX_MARKDOWN_BYTES` is the size limit for a paste, in bytes of UTF-8 (default 131072, at most 1048576).
 - `RATE_LIMIT_POSTS` and `RATE_LIMIT_WINDOW_SECONDS` limit posts per visitor IP (default 20 an hour).
-- `BLOCKED_ASNS` lists networks, by AS number, that cannot publish. Reading stays open to them. The default,
-  13335, is Cloudflare's own network: spam came from Cloudflare WARP addresses, a new one for each post,
-  which a per-IP limit cannot stop.
+- `BLOCKED_ASNS` lists networks, by AS number and separated by commas, that cannot publish; reading stays
+  open to them. It stops spam that takes a new IP address for every post. It is a secret rather than a
+  var, so the list stays out of the repo: set it with `npx wrangler secret put BLOCKED_ASNS`, and see it
+  with `npx wrangler secret list` (names only).
 
 ## Develop and test
 
