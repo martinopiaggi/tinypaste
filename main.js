@@ -25,7 +25,7 @@ const RESERVED_IDS = new Set([
   "view",
 ]);
 const DEFAULT_MAX_MARKDOWN_BYTES = 128 * 1024;
-// A paste is written in one Deno KV atomic commit under ["paste", id], which
+// A paste is written in one KV atomic commit under ["paste", id], which
 // stays its existence key. KV caps a value at 64 KiB and a commit at 800 KiB,
 // and serializes a string at two bytes per UTF-16 code unit once it holds any
 // character outside Latin-1. So Markdown of up to PASTE_CHUNK_BYTES / 2 code
@@ -1430,16 +1430,12 @@ if (import.meta.main) {
     : await Deno.openKv();
   const handler = createHandler({ kv, config });
 
-  if (Deno.env.get("DENO_DEPLOYMENT_ID")) {
-    Deno.serve(handler);
-  } else {
-    // Without HOST, keep Deno's default of listening on every interface.
-    const options = config.host
-      ? { hostname: config.host, port: config.port }
-      : { port: config.port };
-    const address = config.host ? `${config.host}:${config.port}` : config.port;
+  // Without HOST, listen on every interface.
+  const options = config.host
+    ? { hostname: config.host, port: config.port }
+    : { port: config.port };
+  const address = config.host ? `${config.host}:${config.port}` : config.port;
 
-    Deno.serve(options, handler);
-    console.log(`tinypaste listening on ${address}`);
-  }
+  Deno.serve(options, handler);
+  console.log(`tinypaste listening on ${address}`);
 }

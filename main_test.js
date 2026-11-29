@@ -65,7 +65,7 @@ function storageConfig(overrides = {}) {
   };
 }
 
-// A real in-memory Deno KV, so its 64 KiB value cap applies as in production.
+// A real in-memory KV store, so its 64 KiB value cap applies as in production.
 async function withKv(test) {
   const kv = await Deno.openKv(":memory:");
 
@@ -408,7 +408,7 @@ const RATE_TEST_CONFIG = {
   rateLimitWindowSeconds: 3600,
 };
 
-// What Deno.serve reports behind a reverse proxy or tunnel on the same host.
+// The connection the server sees behind a reverse proxy or tunnel on the same host.
 const PROXY_INFO = {
   remoteAddr: { transport: "tcp", hostname: "127.0.0.1", port: 52000 },
 };
