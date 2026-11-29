@@ -97,10 +97,16 @@ function envInteger(name, fallback) {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+function envString(name) {
+  return Deno.env.get(name)?.trim() || "";
+}
+
 export function configFromEnv() {
   return {
-    baseUrl: Deno.env.get("BASE_URL")?.trim() || "",
+    baseUrl: envString("BASE_URL"),
+    host: envString("HOST"),
     idLength: envInteger("ID_LENGTH", 7),
+    kvPath: envString("KV_PATH"),
     maxMarkdownBytes: envInteger(
       "MAX_MARKDOWN_BYTES",
       DEFAULT_MAX_MARKDOWN_BYTES,
@@ -108,6 +114,7 @@ export function configFromEnv() {
     port: envInteger("PORT", 3000),
     rateLimitPosts: envInteger("RATE_LIMIT_POSTS", 20),
     rateLimitWindowSeconds: envInteger("RATE_LIMIT_WINDOW_SECONDS", 3600),
+    trustedIpHeader: envString("TRUSTED_IP_HEADER").toLowerCase(),
   };
 }
 
@@ -550,7 +557,18 @@ async function hitRate(kv, ip, limit, windowSeconds) {
   throw makeHttpError(503, "Could not update rate limit.");
 }
 
-function clientIp(request, info) {
+function clientIp(request, info, trustedIpHeader) {
+  // Behind a reverse proxy or tunnel every connection comes from the proxy,
+  // so the visitor's address can only come from a header the proxy sets.
+  if (trustedIpHeader) {
+    const forwarded = request.headers.get(trustedIpHeader)?.split(",")[0]
+      .trim();
+
+    if (forwarded) {
+      return forwarded;
+    }
+  }
+
   if (info && info.remoteAddr) {
     return info.remoteAddr.hostname;
   }
@@ -567,7 +585,7 @@ function clientIp(request, info) {
 async function createPaste(request, kv, config, info) {
   const rate = await hitRate(
     kv,
-    clientIp(request, info),
+    clientIp(request, info, config.trustedIpHeader),
     config.rateLimitPosts,
     config.rateLimitWindowSeconds,
   );
@@ -1406,14 +1424,22 @@ try {
 `;
 
 if (import.meta.main) {
-  const kv = await Deno.openKv();
   const config = configFromEnv();
+  const kv = config.kvPath
+    ? await Deno.openKv(config.kvPath)
+    : await Deno.openKv();
   const handler = createHandler({ kv, config });
 
   if (Deno.env.get("DENO_DEPLOYMENT_ID")) {
     Deno.serve(handler);
   } else {
-    Deno.serve({ port: config.port }, handler);
-    console.log(`tinypaste listening on ${config.port}`);
+    // Without HOST, keep Deno's default of listening on every interface.
+    const options = config.host
+      ? { hostname: config.host, port: config.port }
+      : { port: config.port };
+    const address = config.host ? `${config.host}:${config.port}` : config.port;
+
+    Deno.serve(options, handler);
+    console.log(`tinypaste listening on ${address}`);
   }
 }
