@@ -14,7 +14,7 @@ Example: https://tnypst.xyz/6XvGcED
 
 ## API
 
-POST Markdown. The default response is the short URL.
+POST Markdown. The default response is the short URL. A paste can be up to 128 KiB of UTF-8; a larger one gets HTTP 413.
 
 ```sh
 curl -X POST https://tnypst.xyz/api/pastes \
@@ -45,6 +45,8 @@ You can deploy it on [Deno](https://deno.com/deploy) quickly:
 4. Use this build config: no preset, dynamic runtime, entrypoint `main.js`, empty install and build command.
 5. Provision a Deno KV database.
 6. Assign that KV database to the app.
+
+Optional settings are environment variables, listed in `.env.example`. `MAX_MARKDOWN_BYTES` (default 131072) can be raised to at most 737280, because each paste is written in a single Deno KV commit.
 
 ## Raycast 
 

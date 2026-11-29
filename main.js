@@ -25,9 +25,21 @@ const RESERVED_IDS = new Set([
   "view",
 ]);
 const DEFAULT_MAX_MARKDOWN_BYTES = 128 * 1024;
+// A paste is written in one Deno KV atomic commit under ["paste", id], which
+// stays its existence key. KV caps a value at 64 KiB and a commit at 800 KiB,
+// and serializes a string at two bytes per UTF-16 code unit once it holds any
+// character outside Latin-1. So Markdown of up to PASTE_CHUNK_BYTES / 2 code
+// units is stored inline as { createdAt, markdown }, the original format, and
+// longer Markdown as { createdAt, chunks, byteLength } with its UTF-8 bytes
+// split across ["paste_chunk", id, 0] ... ["paste_chunk", id, chunks - 1].
+// Twelve chunks leave room for the keys and metadata under the commit cap.
+const PASTE_CHUNK_BYTES = 60 * 1024;
+const MAX_PASTE_CHUNKS = 12;
+export const MAX_STORABLE_MARKDOWN_BYTES = PASTE_CHUNK_BYTES * MAX_PASTE_CHUNKS;
 const SOCIAL_DESCRIPTION_LENGTH = 200;
 const SOCIAL_TITLE_LENGTH = 80;
 const encoder = new TextEncoder();
+const decoder = new TextDecoder();
 
 function highlightCode(code, language) {
   const lang = language?.trim().toLowerCase();
@@ -417,32 +429,98 @@ function viewPage(paste, canonicalUrl) {
   );
 }
 
-function normalizePaste(value) {
+function pasteChunkKey(id, index) {
+  return ["paste_chunk", id, index];
+}
+
+// One kv.get() per chunk rather than getMany(): callers may pass a wrapped
+// store that only provides get() and atomic().
+async function readMarkdownChunks(kv, id, meta) {
+  const entries = await Promise.all(
+    Array.from(
+      { length: meta.chunks },
+      (_, index) => kv.get(pasteChunkKey(id, index)),
+    ),
+  );
+  const chunks = entries.map((entry) => entry.value);
+
+  if (!chunks.every((chunk) => chunk instanceof Uint8Array)) {
+    throw new Error(`Paste ${id} is missing a chunk.`);
+  }
+
+  const bytes = new Uint8Array(
+    chunks.reduce((total, chunk) => total + chunk.byteLength, 0),
+  );
+
+  if (bytes.byteLength !== meta.byteLength) {
+    throw new Error(
+      `Paste ${id} has ${bytes.byteLength} bytes, expected ${meta.byteLength}.`,
+    );
+  }
+
+  let offset = 0;
+
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+
+  return decoder.decode(bytes);
+}
+
+export async function getPaste(kv, id) {
+  const { value } = await kv.get(["paste", id]);
+
   if (!value || typeof value !== "object") {
     return null;
   }
 
-  if (typeof value.markdown !== "string") {
-    return null;
+  const createdAt = typeof value.createdAt === "string" ? value.createdAt : "";
+
+  if (typeof value.markdown === "string") {
+    return { createdAt, markdown: value.markdown };
   }
 
-  return {
-    createdAt: typeof value.createdAt === "string" ? value.createdAt : "",
-    markdown: value.markdown,
-  };
+  if (
+    Number.isInteger(value.chunks) && value.chunks > 0 &&
+    Number.isInteger(value.byteLength)
+  ) {
+    return { createdAt, markdown: await readMarkdownChunks(kv, id, value) };
+  }
+
+  return null;
 }
 
-async function getPaste(kv, id) {
-  const entry = await kv.get(["paste", id]);
-  return normalizePaste(entry.value);
-}
+// Writes a new paste in one atomic commit. Returns false if the id is taken.
+export async function savePaste(kv, id, paste) {
+  const key = ["paste", id];
+  const operation = kv.atomic().check({ key, versionstamp: null });
 
-async function savePaste(kv, id, paste) {
-  const result = await kv.atomic()
-    .check({ key: ["paste", id], versionstamp: null })
-    .set(["paste", id], paste)
-    .commit();
+  if (paste.markdown.length <= PASTE_CHUNK_BYTES / 2) {
+    operation.set(key, {
+      createdAt: paste.createdAt,
+      markdown: paste.markdown,
+    });
+  } else {
+    const bytes = encoder.encode(paste.markdown);
+    const chunks = Math.ceil(bytes.byteLength / PASTE_CHUNK_BYTES);
 
+    operation.set(key, {
+      createdAt: paste.createdAt,
+      chunks,
+      byteLength: bytes.byteLength,
+    });
+
+    for (let index = 0; index < chunks; index += 1) {
+      const start = index * PASTE_CHUNK_BYTES;
+      operation.set(
+        pasteChunkKey(id, index),
+        bytes.slice(start, start + PASTE_CHUNK_BYTES),
+      );
+    }
+  }
+
+  const result = await operation.commit();
   return result.ok;
 }
 
@@ -503,7 +581,10 @@ async function createPaste(request, kv, config, info) {
     throw error;
   }
 
-  const markdown = await extractMarkdown(request, config.maxMarkdownBytes);
+  const markdown = await extractMarkdown(
+    request,
+    Math.min(config.maxMarkdownBytes, MAX_STORABLE_MARKDOWN_BYTES),
+  );
 
   if (!markdown.trim()) {
     throw makeHttpError(400, "Markdown cannot be empty.");
