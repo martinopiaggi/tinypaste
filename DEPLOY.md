@@ -66,6 +66,8 @@ your values stay out of the repo; `npx wrangler secret list` shows their names. 
   rarely see it. The API is not checked.
 - `BLOCKED_LINK_HOSTS` lists sites, separated by commas or spaces, that pastes cannot mention. A site
   covers its subdomains, and `*` stands for any part of one label, as in `example-*.com`.
+- `BLOCKED_WORDS` lists words or phrases, separated by `|` or line breaks, that pastes cannot contain.
+  They match whole words, ignoring case and line breaks, and `*` stands for a few words on one line.
 - `MAX_LINKS_PER_HOST` limits the links to any one site in a paste that has not passed Turnstile: every
   post with Turnstile off, posts to the API with it on. Links in code don't count.
 - `MAX_PASTES_PER_WINDOW` and `MAX_BYTES_PER_WINDOW` cap the new pastes, and their bytes, across all
@@ -95,8 +97,8 @@ D1 also keeps a history of the database that `npx wrangler d1 time-travel` can r
 
 ## Delete pastes
 
-`npm run delete` selects pastes by id or URL, by the sites they mention, or by a regular expression,
-optionally within a time range. It lists them, and deletes them only with `--yes`:
+`npm run delete` selects pastes by id or URL, by the sites they mention, by words or phrases, or by a
+regular expression, optionally within a time range. It lists them, and deletes them only with `--yes`:
 
 ```sh
 npm run delete -- --id AbC1234

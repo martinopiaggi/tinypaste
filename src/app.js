@@ -4,6 +4,7 @@
 import README from "../README.md";
 import { hostPattern, mostLinksToOneHost } from "./links.js";
 import { escapeHtml, socialPreviewFromMarkdown } from "./markdown.js";
+import { wordPattern } from "./words.js";
 
 const ID_ALPHABET =
   "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -56,6 +57,7 @@ export function configFromEnv(env = {}) {
         .filter((asn) => Number.isInteger(asn) && asn > 0),
     ),
     blockedLinkHosts: hostPattern(stringVar(env, "BLOCKED_LINK_HOSTS")),
+    blockedWords: wordPattern(stringVar(env, "BLOCKED_WORDS")),
     idLength: intVar(env, "ID_LENGTH", 7),
     maxBytesPerWindow: limitVar(env, "MAX_BYTES_PER_WINDOW"),
     maxLinksPerHost: limitVar(env, "MAX_LINKS_PER_HOST"),
@@ -524,14 +526,22 @@ function assertPostingAllowed(request, config) {
   }
 }
 
-// BLOCKED_LINK_HOSTS refuses pastes that mention those sites. A post that has
+// BLOCKED_LINK_HOSTS refuses pastes that mention those sites, and
+// BLOCKED_WORDS pastes that contain those words or phrases. A post that has
 // not passed Turnstile may also have at most MAX_LINKS_PER_HOST links to one
 // site: link lists can still be published from the page.
-function assertLinksAllowed(request, markdown, config, verified) {
+function assertContentAllowed(request, markdown, config, verified) {
   if (config.blockedLinkHosts?.test(markdown)) {
     throw makeHttpError(
       422,
       "This paste links to a site that tinypaste does not accept links to.",
+    );
+  }
+
+  if (config.blockedWords?.test(markdown)) {
+    throw makeHttpError(
+      422,
+      "This paste contains text that tinypaste does not accept.",
     );
   }
 
@@ -612,7 +622,7 @@ async function createPaste(request, db, config, verifyHuman, { fromPage }) {
       );
     }
 
-    assertLinksAllowed(request, markdown, config, verified);
+    assertContentAllowed(request, markdown, config, verified);
 
     const bytes = byteLength(markdown);
     assertRoomLeft(totals, bytes, config, rate.resetSeconds);

@@ -8,6 +8,7 @@ import {
   savePaste,
 } from "../src/app.js";
 import { hostPattern } from "../src/links.js";
+import { wordPattern } from "../src/words.js";
 import { socialPreviewFromMarkdown } from "../src/markdown.js";
 
 const encoder = new TextEncoder();
@@ -494,6 +495,29 @@ describe("links", () => {
     expect(fine.status).toBe(201);
   });
 
+  it("blocked words or phrases are refused, keeping the form's text", async () => {
+    const handler = handlerWith({
+      blockedWords: wordPattern("cheap widgets | widget * sale"),
+    });
+
+    const api = await postPaste(handler, "# Shop\n\nThe best CHEAP\nwidgets.");
+    expect(api.status).toBe(422);
+    expect((await api.json()).error).toBe(
+      "This paste contains text that tinypaste does not accept.",
+    );
+
+    const form = await postForm(handler, {
+      markdown: "# Shop\n\nBig widget clearance sale",
+    });
+    expect(form.status).toBe(422);
+    expect(textareaText(await form.text())).toBe(
+      "# Shop\n\nBig widget clearance sale",
+    );
+
+    const fine = await postPaste(handler, "# Shop\n\nwidgets, but not cheap ones");
+    expect(fine.status).toBe(201);
+  });
+
   it("to one site are limited when MAX_LINKS_PER_HOST is set", async () => {
     const handler = handlerWith({ maxLinksPerHost: 3 });
     const links = (n) =>
@@ -687,6 +711,7 @@ describe("configuration", () => {
     expect(defaults.baseUrl).toBe("");
     expect([...defaults.blockedAsns]).toEqual([]);
     expect(defaults.blockedLinkHosts).toBe(null);
+    expect(defaults.blockedWords).toBe(null);
     expect(defaults.idLength).toBe(7);
     expect(defaults.maxMarkdownBytes).toBe(MAX_MARKDOWN_BYTES);
     expect(defaults.maxLinksPerHost).toBe(0);
@@ -700,6 +725,7 @@ describe("configuration", () => {
       BASE_URL: " https://paste.example ",
       BLOCKED_ASNS: "64496, 64511 junk",
       BLOCKED_LINK_HOSTS: "one.example two.example",
+      BLOCKED_WORDS: "first phrase | second\nthird one",
       ID_LENGTH: "9",
       MAX_LINKS_PER_HOST: "6",
       MAX_PASTES_PER_WINDOW: "50",
@@ -709,6 +735,7 @@ describe("configuration", () => {
     expect(set.baseUrl).toBe("https://paste.example");
     expect([...set.blockedAsns]).toEqual([64496, 64511]);
     expect(set.blockedLinkHosts.test("see two.example")).toBe(true);
+    expect(set.blockedWords.test("a THIRD  one")).toBe(true);
     expect(set.idLength).toBe(9);
     expect(set.maxLinksPerHost).toBe(6);
     expect(set.maxPastesPerWindow).toBe(50);

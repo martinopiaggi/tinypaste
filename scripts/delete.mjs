@@ -7,6 +7,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 import { hostPattern } from "../src/links.js";
+import { wordPattern } from "../src/words.js";
 
 const USAGE = `Usage: npm run delete -- [options]
 
@@ -18,6 +19,9 @@ Select (a paste is selected if it matches any of these):
                         for any part of one label, as in BLOCKED_LINK_HOSTS
                         (repeatable)
   --hosts-file <file>   hosts to match, one per line; # starts a comment
+  --word <phrase>       pastes that contain this word or phrase, matched as in
+                        BLOCKED_WORDS (repeatable)
+  --words-file <file>   words or phrases to match, one per line
   --match <regex>       pastes whose Markdown matches this regular expression,
                         ignoring case; ^ and $ also match at line breaks
 
@@ -120,6 +124,8 @@ const { values } = (() => {
         id: { type: "string", multiple: true, default: [] },
         host: { type: "string", multiple: true, default: [] },
         "hosts-file": { type: "string", multiple: true, default: [] },
+        word: { type: "string", multiple: true, default: [] },
+        "words-file": { type: "string", multiple: true, default: [] },
         match: { type: "string", multiple: true, default: [] },
         since: { type: "string" },
         until: { type: "string" },
@@ -150,6 +156,12 @@ const hosts = [
   ),
 ].filter(Boolean);
 const hostTest = hostPattern(hosts.join(" "));
+const wordTest = wordPattern(
+  [
+    ...values.word,
+    ...values["words-file"].map((file) => readFileSync(file, "utf8")),
+  ].join("\n"),
+);
 const patterns = values.match.map((source) => {
   try {
     return new RegExp(source, "im");
@@ -158,8 +170,12 @@ const patterns = values.match.map((source) => {
   }
 });
 
+if (wordTest) {
+  patterns.push(wordTest);
+}
+
 if (!ids.size && !hostTest && !patterns.length) {
-  fail("Select pastes with --id, --host, --hosts-file or --match.");
+  fail("Select pastes with --id, --host, --hosts-file, --word or --match.");
 }
 
 const target = { database: values.database, local: values.local };
