@@ -27,6 +27,19 @@ describe("rendering in the browser", () => {
     expect(html).not.toContain("hljs");
   });
 
+  it("marks every link nofollow ugc, including bare URLs", async () => {
+    const html = await renderMarkdown(
+      "[a link](https://example.com/a) and https://example.org/b",
+    );
+
+    expect(html).toContain(
+      '<a href="https://example.com/a" rel="nofollow ugc">a link</a>',
+    );
+    expect(html).toContain(
+      '<a href="https://example.org/b" rel="nofollow ugc">https://example.org/b</a>',
+    );
+  });
+
   it("renders math with KaTeX", async () => {
     expect(await renderMarkdown(SAMPLES.math)).toContain('class="katex');
   });

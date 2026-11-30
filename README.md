@@ -14,7 +14,7 @@ Example: https://tnypst.xyz/6XvGcED
 
 ## API
 
-POST Markdown. The default response is the short URL. A paste can be up to 128 KiB of UTF-8; a larger one gets HTTP 413.
+POST Markdown. The default response is the short URL. A paste can be up to 128 KiB of UTF-8; a larger one gets HTTP 413. Posting Markdown that is already on tinypaste returns that paste's URL, with HTTP 200 instead of 201. Pastes stay out of search engines.
 
 ```sh
 curl -X POST https://tnypst.xyz/api/pastes \

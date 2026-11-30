@@ -38,19 +38,42 @@ tinypaste is a Cloudflare Worker that keeps pastes in a D1 database. Pages rende
    "routes": [{ "pattern": "paste.example.com/*", "zone_name": "example.com" }]
    ```
 
+## Update
+
+Apply new migrations before deploying new code:
+
+```sh
+npx wrangler d1 migrations apply tinypaste --remote
+npx wrangler deploy
+```
+
 ## Settings
 
-The `vars` in `wrangler.jsonc`, and one secret:
+The `vars` in `wrangler.jsonc`:
 
 - `BASE_URL` is the address used in the links the API returns and in each page's canonical link. Without
   it, the address the request came to is used.
 - `ID_LENGTH` is the length of new paste ids (default 7).
 - `MAX_MARKDOWN_BYTES` is the size limit for a paste, in bytes of UTF-8 (default 131072, at most 1048576).
-- `RATE_LIMIT_POSTS` and `RATE_LIMIT_WINDOW_SECONDS` limit posts per visitor IP (default 20 an hour).
+- `RATE_LIMIT_POSTS` and `RATE_LIMIT_WINDOW_SECONDS` limit posts per visitor (default 20 an hour). A
+  visitor is an IPv4 address, or the /64 network of an IPv6 one.
+
+Optional settings for keeping out abuse. Set them as secrets, with `npx wrangler secret put <NAME>`, so
+your values stay out of the repo; `npx wrangler secret list` shows their names. All are off unless set.
+
+- `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` turn on [Turnstile](https://developers.cloudflare.com/turnstile/)
+  for the page's form: create a widget for your hostname in the dashboard under Turnstile. Visitors
+  rarely see it. The API is not checked.
+- `BLOCKED_LINK_HOSTS` lists sites, separated by commas or spaces, that pastes cannot mention. A site
+  covers its subdomains, and `*` stands for any part of one label, as in `example-*.com`.
+- `MAX_LINKS_PER_HOST` limits the links to any one site in a paste that has not passed Turnstile: every
+  post with Turnstile off, posts to the API with it on. Links in code don't count.
+- `MAX_PASTES_PER_WINDOW` and `MAX_BYTES_PER_WINDOW` cap the new pastes, and their bytes, across all
+  visitors in each rate-limit window. Past either, posting answers 503 until the window ends.
 - `BLOCKED_ASNS` lists networks, by AS number and separated by commas, that cannot publish; reading stays
-  open to them. It stops spam that takes a new IP address for every post. It is a secret rather than a
-  var, so the list stays out of the repo: set it with `npx wrangler secret put BLOCKED_ASNS`, and see it
-  with `npx wrangler secret list` (names only).
+  open to them.
+
+Paste pages ask search engines not to index them or follow their links.
 
 ## Develop and test
 
@@ -70,15 +93,22 @@ npx wrangler d1 export tinypaste --remote --output tinypaste.sql
 
 D1 also keeps a history of the database that `npx wrangler d1 time-travel` can restore.
 
-## Delete a paste
+## Delete pastes
+
+`npm run delete` selects pastes by id or URL, by the sites they mention, or by a regular expression,
+optionally within a time range. It lists them, and deletes them only with `--yes`:
 
 ```sh
-npx wrangler d1 execute tinypaste --remote --command "DELETE FROM pastes WHERE id = 'AbC1234'"
+npm run delete -- --id AbC1234
+npm run delete -- --host example.com --since 2026-11-16
+npm run delete -- --host example.com --since 2026-11-16 --yes
 ```
+
+`npm run delete -- --help` shows every option; `--local` works on the database of `npm run dev`.
 
 ## Free plan limits
 
-Each view is one request and reads one row; each post writes about four rows. The free plan allows
+Each view is one request and reads one row; each post writes about five rows. The free plan allows
 100,000 requests and 100,000 rows written a day, and the stylesheet and renderer are static files that do
 not count as requests. A Worker request may use 10 ms of CPU, which is why the Worker never renders
 Markdown.

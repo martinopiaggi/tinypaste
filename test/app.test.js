@@ -4,8 +4,10 @@ import {
   configFromEnv,
   createHandler,
   MAX_STORABLE_MARKDOWN_BYTES,
+  rateLimitKey,
   savePaste,
 } from "../src/app.js";
+import { hostPattern } from "../src/links.js";
 import { socialPreviewFromMarkdown } from "../src/markdown.js";
 
 const encoder = new TextEncoder();
@@ -40,7 +42,9 @@ function markdownOfBytes(prefix, unit, targetBytes) {
     "x".repeat(room - count * byteLength(unit));
 }
 
-function handlerWith(overrides = {}) {
+const TURNSTILE = { siteKey: "site-key-for-tests", secretKey: "secret" };
+
+function handlerWith(overrides = {}, verifyHuman) {
   return createHandler({
     db: env.DB,
     config: {
@@ -52,6 +56,7 @@ function handlerWith(overrides = {}) {
       rateLimitWindowSeconds: 3600,
       ...overrides,
     },
+    verifyHuman,
   });
 }
 
@@ -68,6 +73,28 @@ function postPaste(handler, markdown, { ip = "203.0.113.1", cf } = {}) {
       cf,
     }),
   );
+}
+
+// Posts the page's form, as a browser does.
+function postForm(handler, fields, { ip = "203.0.113.1" } = {}) {
+  return handler(
+    new Request("https://tnypst.example/", {
+      method: "POST",
+      headers: { "cf-connecting-ip": ip },
+      body: new URLSearchParams(fields),
+      redirect: "manual",
+    }),
+  );
+}
+
+// The text the form's textarea starts with, as the browser reads it.
+function textareaText(html) {
+  const match = html.match(/<textarea[^>]*>\n([\s\S]*?)<\/textarea>/);
+  return match[1]
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&amp;", "&");
 }
 
 async function publish(handler, markdown) {
@@ -271,15 +298,284 @@ describe("storage", () => {
   it("a taken id is not overwritten", async () => {
     const first = { createdAt: "2026-01-02T03:04:05.000Z", markdown: "# One" };
 
-    expect(await savePaste(env.DB, "abc1234", first)).toBe(true);
+    expect(await savePaste(env.DB, "abc1234", first)).toEqual({
+      id: "abc1234",
+      created: true,
+    });
     expect(
       await savePaste(env.DB, "abc1234", { ...first, markdown: "# Two" }),
-    ).toBe(false);
+    ).toBe(null);
 
     const row = await env.DB.prepare(
       "SELECT markdown FROM pastes WHERE id = 'abc1234'",
     ).first();
     expect(row.markdown).toBe("# One");
+  });
+});
+
+describe("search engines", () => {
+  it("are asked not to index paste pages or follow their links", async () => {
+    const handler = handlerWith();
+    const id = await publish(handler, "# Not for search\n\nhttps://example.com");
+
+    const page = await handler(new Request(`https://tnypst.example/${id}`));
+    expect(page.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    expect(await page.text()).toContain(
+      '<meta name="robots" content="noindex, nofollow">',
+    );
+
+    const raw = await handler(new Request(`https://tnypst.example/${id}.md`));
+    expect(raw.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+    await raw.body?.cancel();
+  });
+
+  it("may index the home and about pages", async () => {
+    const handler = handlerWith();
+
+    for (const path of ["/", "/about"]) {
+      const response = await handler(new Request(`https://tnypst.example${path}`));
+      expect(response.headers.get("x-robots-tag"), path).toBe(null);
+      expect(await response.text(), path).not.toContain('name="robots"');
+    }
+  });
+});
+
+describe("duplicates", () => {
+  it("posting the same Markdown again returns the existing paste", async () => {
+    const handler = handlerWith();
+    const markdown = "# Twice\n\nThe same text, posted twice.";
+
+    const first = await postPaste(handler, markdown);
+    expect(first.status).toBe(201);
+    const { id, url } = await first.json();
+
+    const again = await postPaste(handler, markdown, { ip: "198.51.100.9" });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ id, url });
+
+    const form = await postForm(handler, { markdown });
+    expect(form.status).toBe(303);
+    expect(form.headers.get("location")).toBe(`/${id}`);
+
+    const rows = await env.DB.prepare(
+      "SELECT count(*) AS n FROM pastes WHERE markdown = ?",
+    ).bind(markdown).first();
+    expect(rows.n).toBe(1);
+  });
+
+  it("ignore \\r\\n versus \\n, as the form and a script send them", async () => {
+    const handler = handlerWith();
+    const fromScript = await publish(handler, "# Line ends\n\nsame text\n");
+
+    const form = await postForm(handler, {
+      markdown: "# Line ends\r\n\r\nsame text\r\n",
+    });
+    expect(form.headers.get("location")).toBe(`/${fromScript}`);
+  });
+
+  it("any difference, even whitespace, makes a new paste", async () => {
+    const handler = handlerWith();
+    const one = await publish(handler, "# Almost the same");
+    const two = await publish(handler, "# Almost the same\n");
+
+    expect(two).not.toBe(one);
+  });
+
+  it("are not looked up for pastes stored without a hash", async () => {
+    const markdown = "# Stored before hashes";
+    await savePaste(env.DB, "old0001", {
+      createdAt: "2026-01-02T03:04:05.000Z",
+      markdown,
+    });
+
+    const id = await publish(handlerWith(), markdown);
+    expect(id).not.toBe("old0001");
+  });
+});
+
+describe("the form", () => {
+  it("shows the text again when publishing fails", async () => {
+    const handler = handlerWith({
+      blockedLinkHosts: hostPattern("blocked.example"),
+    });
+    const markdown = '\n# Keep me\n\n<b>"quoted"</b> & https://blocked.example';
+
+    const response = await postForm(handler, { markdown });
+    const html = await response.text();
+
+    expect(response.status).toBe(422);
+    expect(html).toContain('<p class="error" role="alert">');
+    expect(textareaText(html)).toBe(markdown);
+  });
+
+  it("starts empty", async () => {
+    const response = await handlerWith()(new Request("https://tnypst.example/"));
+    expect(textareaText(await response.text())).toBe("");
+  });
+});
+
+describe("Turnstile on the form", () => {
+  it("is on only with both keys", async () => {
+    const on = await handlerWith({ turnstile: TURNSTILE })(
+      new Request("https://tnypst.example/"),
+    );
+    const html = await on.text();
+    expect(html).toContain('data-sitekey="site-key-for-tests"');
+    expect(html).toContain("challenges.cloudflare.com/turnstile/v0/api.js");
+    expect(html).toContain("<form method=\"post\" action=\"/\" data-check>");
+
+    const off = await handlerWith()(new Request("https://tnypst.example/"));
+    expect(await off.text()).not.toContain("turnstile");
+
+    expect(configFromEnv({ TURNSTILE_SITE_KEY: "a" }).turnstile).toBe(null);
+    expect(
+      configFromEnv({ TURNSTILE_SITE_KEY: "a", TURNSTILE_SECRET_KEY: "b" })
+        .turnstile,
+    ).toEqual({ siteKey: "a", secretKey: "b" });
+  });
+
+  it("publishes from the page once the token checks out", async () => {
+    const calls = [];
+    const handler = handlerWith({ turnstile: TURNSTILE }, (...args) => {
+      calls.push(args);
+      return args[1] === "good-token";
+    });
+
+    const response = await postForm(
+      handler,
+      { markdown: "# Checked", "cf-turnstile-response": "good-token" },
+      { ip: "192.0.2.10" },
+    );
+
+    expect(response.status).toBe(303);
+    expect(calls).toEqual([["secret", "good-token", "192.0.2.10"]]);
+  });
+
+  it("refuses the page's post without a valid token, keeping the text", async () => {
+    const handler = handlerWith({ turnstile: TURNSTILE }, () => false);
+
+    const response = await postForm(handler, {
+      markdown: "# Unchecked",
+      "cf-turnstile-response": "bad-token",
+    });
+    const html = await response.text();
+
+    expect(response.status).toBe(403);
+    expect(html).toContain("did not finish");
+    expect(textareaText(html)).toBe("# Unchecked");
+    expect(html).toContain('data-sitekey="site-key-for-tests"');
+  });
+
+  it("leaves the API alone", async () => {
+    const handler = handlerWith({ turnstile: TURNSTILE }, () => false);
+    expect((await postPaste(handler, "# From a script")).status).toBe(201);
+  });
+});
+
+describe("links", () => {
+  it("to blocked sites are refused, through the API and the form", async () => {
+    const handler = handlerWith({
+      blockedLinkHosts: hostPattern("blocked.example, spam-*.example"),
+    });
+
+    for (
+      const markdown of [
+        "[site](https://www.blocked.example/page)",
+        "bare blocked.example too",
+        "https://shop.spam-anything.example/",
+      ]
+    ) {
+      const api = await postPaste(handler, markdown);
+      expect(api.status, markdown).toBe(422);
+      expect((await api.json()).error).toMatch(/does not accept links/);
+    }
+
+    const fine = await postPaste(handler, "# Fine\n\nhttps://notblocked.example");
+    expect(fine.status).toBe(201);
+  });
+
+  it("to one site are limited when MAX_LINKS_PER_HOST is set", async () => {
+    const handler = handlerWith({ maxLinksPerHost: 3 });
+    const links = (n) =>
+      Array.from({ length: n }, (_, i) => `- https://many.example/${i}`)
+        .join("\n");
+
+    expect((await postPaste(handler, `# Three\n\n${links(3)}`)).status)
+      .toBe(201);
+
+    const four = await postPaste(handler, `# Four\n\n${links(4)}`);
+    expect(four.status).toBe(422);
+    expect((await four.json()).error).toBe(
+      "This paste has too many links to one site.",
+    );
+
+    // Code is not links.
+    const code = await postPaste(
+      handler,
+      `# Code\n\n\`\`\`\n${links(10)}\n\`\`\``,
+    );
+    expect(code.status).toBe(201);
+  });
+
+  it("past that limit can still be published from the page with Turnstile", async () => {
+    const handler = handlerWith(
+      { maxLinksPerHost: 2, turnstile: TURNSTILE },
+      () => true,
+    );
+    const markdown = [1, 2, 3].map((n) => `https://list.example/${n}`).join(
+      "\n",
+    );
+
+    const api = await postPaste(handler, markdown);
+    expect(api.status).toBe(422);
+    expect((await api.json()).error).toBe(
+      "This paste has too many links to one site. Publish it from https://tnypst.example/ instead.",
+    );
+
+    const form = await postForm(handler, {
+      markdown,
+      "cf-turnstile-response": "token",
+    });
+    expect(form.status).toBe(303);
+  });
+});
+
+describe("limits on all new pastes", () => {
+  it("MAX_PASTES_PER_WINDOW answers 503 with Retry-After once reached", async () => {
+    await env.DB.prepare("DELETE FROM totals").run();
+    const handler = handlerWith({ maxPastesPerWindow: 2 });
+
+    expect((await postPaste(handler, "# Cap 1", { ip: "192.0.2.21" })).status)
+      .toBe(201);
+    expect((await postPaste(handler, "# Cap 2", { ip: "192.0.2.22" })).status)
+      .toBe(201);
+
+    const full = await postPaste(handler, "# Cap 3", { ip: "192.0.2.23" });
+    expect(full.status).toBe(503);
+    expect(Number(full.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await full.json()).error).toMatch(/too many new pastes/);
+
+    const form = await postForm(handler, { markdown: "# Cap from the page" });
+    expect(form.status).toBe(503);
+    expect(textareaText(await form.text())).toBe("# Cap from the page");
+  });
+
+  it("MAX_BYTES_PER_WINDOW counts the bytes of new pastes", async () => {
+    await env.DB.prepare("DELETE FROM totals").run();
+    const handler = handlerWith({ maxBytesPerWindow: 12 });
+
+    expect((await postPaste(handler, "# 12345")).status).toBe(201);
+    expect((await postPaste(handler, "# 6789")).status).toBe(503);
+    expect((await postPaste(handler, "# 67")).status).toBe(201);
+  });
+
+  it("are not counted when off", async () => {
+    await env.DB.prepare("DELETE FROM totals").run();
+    await publish(handlerWith(), "# Uncounted");
+
+    const totals = await env.DB.prepare("SELECT count(*) AS n FROM totals")
+      .first();
+    expect(totals.n).toBe(0);
   });
 });
 
@@ -299,6 +595,35 @@ describe("rate limit", () => {
 
     expect((await postPaste(handler, "# 4", { ip: "198.51.100.2" })).status)
       .toBe(201);
+  });
+
+  it("counts an IPv6 visitor by its /64 network", async () => {
+    const handler = handlerWith({ rateLimitPosts: 2 });
+
+    expect((await postPaste(handler, "# v6 1", { ip: "2001:db8:7:1::1" }))
+      .status).toBe(201);
+    expect(
+      (await postPaste(handler, "# v6 2", { ip: "2001:db8:7:1:ffff::2" }))
+        .status,
+    ).toBe(201);
+
+    const limited = await postPaste(handler, "# v6 3", {
+      ip: "2001:0db8:0007:0001:abcd:1:2:3",
+    });
+    expect(limited.status).toBe(429);
+    await limited.body?.cancel();
+
+    expect((await postPaste(handler, "# v6 4", { ip: "2001:db8:7:2::1" }))
+      .status).toBe(201);
+  });
+
+  it("keys IPv4 addresses as they are and IPv6 ones by /64", () => {
+    expect(rateLimitKey("192.0.2.1")).toBe("192.0.2.1");
+    expect(rateLimitKey("2001:db8:1:2:aaaa::1")).toBe("2001:db8:1:2::/64");
+    expect(rateLimitKey("2001:0DB8:0001:0002::")).toBe("2001:db8:1:2::/64");
+    expect(rateLimitKey("2001:db8::1")).toBe("2001:db8:0:0::/64");
+    expect(rateLimitKey("::ffff:192.0.2.5")).toBe("192.0.2.5");
+    expect(rateLimitKey("unknown")).toBe("unknown");
   });
 
   it("deletes the counts of earlier windows", async () => {
@@ -361,20 +686,33 @@ describe("configuration", () => {
     const defaults = configFromEnv({});
     expect(defaults.baseUrl).toBe("");
     expect([...defaults.blockedAsns]).toEqual([]);
+    expect(defaults.blockedLinkHosts).toBe(null);
     expect(defaults.idLength).toBe(7);
     expect(defaults.maxMarkdownBytes).toBe(MAX_MARKDOWN_BYTES);
+    expect(defaults.maxLinksPerHost).toBe(0);
+    expect(defaults.maxPastesPerWindow).toBe(0);
+    expect(defaults.maxBytesPerWindow).toBe(0);
     expect(defaults.rateLimitPosts).toBe(20);
     expect(defaults.rateLimitWindowSeconds).toBe(3600);
+    expect(defaults.turnstile).toBe(null);
 
     const set = configFromEnv({
       BASE_URL: " https://paste.example ",
       BLOCKED_ASNS: "64496, 64511 junk",
+      BLOCKED_LINK_HOSTS: "one.example two.example",
       ID_LENGTH: "9",
+      MAX_LINKS_PER_HOST: "6",
+      MAX_PASTES_PER_WINDOW: "50",
+      MAX_BYTES_PER_WINDOW: "nope",
       RATE_LIMIT_POSTS: "-3",
     });
     expect(set.baseUrl).toBe("https://paste.example");
     expect([...set.blockedAsns]).toEqual([64496, 64511]);
+    expect(set.blockedLinkHosts.test("see two.example")).toBe(true);
     expect(set.idLength).toBe(9);
+    expect(set.maxLinksPerHost).toBe(6);
+    expect(set.maxPastesPerWindow).toBe(50);
+    expect(set.maxBytesPerWindow).toBe(0);
     expect(set.rateLimitPosts).toBe(20);
   });
 });

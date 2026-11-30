@@ -24,8 +24,8 @@
     "RATE_LIMIT_POSTS": "20",
     "RATE_LIMIT_WINDOW_SECONDS": "3600"
   },
-  // BLOCKED_ASNS is a secret, so the networks it blocks stay out of this
-  // public repo: npx wrangler secret put BLOCKED_ASNS
+  // The settings for keeping out abuse (DEPLOY.md) are secrets, so their
+  // values stay out of this public repo: npx wrangler secret put <NAME>
   // Takes over tnypst.xyz, whose DNS record is proxied by Cloudflare.
   "routes": [{ "pattern": "tnypst.xyz/*", "zone_name": "tnypst.xyz" }],
   "observability": { "enabled": true }

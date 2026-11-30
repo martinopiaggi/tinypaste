@@ -65,6 +65,17 @@ export function createMarkdown({ highlight, katex } = {}) {
     return defaultFence(tokens, index, options, env, self);
   };
 
+  // Links in a paste are the author's, not tinypaste's: they pass nothing on
+  // to the sites they point to in search engines.
+  const defaultLinkOpen = md.renderer.rules.link_open ??
+    ((tokens, index, options, env, self) =>
+      self.renderToken(tokens, index, options));
+
+  md.renderer.rules.link_open = (tokens, index, options, env, self) => {
+    tokens[index].attrSet("rel", "nofollow ugc");
+    return defaultLinkOpen(tokens, index, options, env, self);
+  };
+
   return md;
 }
 

@@ -61,6 +61,8 @@ curl.exe -sS -X POST "https://tnypst.xyz/api/pastes" `
 
 - Return the URL directly when the user wants a link.
 - Fetch `<url>.md` only when the user asks to verify raw content.
-- For `429`, report the `Retry-After` seconds and do not retry in a tight loop.
+- `200` instead of `201` means the same Markdown was already published; the URL is that paste's.
+- For `429` or `503`, report the `Retry-After` seconds and do not retry in a tight loop.
 - For `403`, the network is blocked (for example a VPN); tell the user instead of retrying.
+- For `422`, the paste was refused; show the user the error message instead of retrying.
 - Do not paste secrets, private data, credentials, or content the user did not ask to publish.
